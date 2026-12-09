@@ -264,3 +264,23 @@ def delete_maintenance(vehicle_id: int, record_id: int) -> dict[str, str]:
             raise HTTPException(404, "Maintenance record not found for this vehicle")
 
     return {"message": "Maintenance record deleted"}
+
+@app.get("/api/vehicles/{vehicle_id}/spending")
+def get_vehicle_spending(vehicle_id: int) -> dict[str, int]:
+    with closing(connect_db()) as db:
+        db.row_factory = sqlite3.Row
+
+        # Include vehicles with no maintenance records and return zero for their total
+        row = db.execute("""
+            SELECT vehicles.id AS vehicle_id,
+                   COALESCE(SUM(maintenance_records.cost_cents), 0) AS total_spent_cents
+            FROM vehicles
+            LEFT JOIN maintenance_records ON maintenance_records.vehicle_id = vehicles.id
+            WHERE vehicles.id = ?
+            GROUP BY vehicles.id
+        """, (vehicle_id,)).fetchone()
+
+        if row is None:
+            raise HTTPException(404, "Vehicle not found")
+
+        return dict(row)
