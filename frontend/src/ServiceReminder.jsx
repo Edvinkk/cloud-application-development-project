@@ -9,7 +9,7 @@ export default function ServiceReminder({ vehicleId }) {
 
     async function loadReminder() {
       try {
-        // Get the service reminder calculated by the backend
+        // Get the service status calculated by the backend
         const response = await fetch(
           `/api/vehicles/${vehicleId}/service-reminder`,
           { signal: controller.signal }
@@ -34,45 +34,52 @@ export default function ServiceReminder({ vehicleId }) {
     return () => controller.abort()
   }, [vehicleId])
 
-  if (error) return <p role="alert">{error}</p>
-
-  if (!reminder) return <p>Loading service reminder...</p>
-
-  // Check if the user has set a next service mileage
-  if (reminder.status === "Not set") {
-    return (
-      <section>
-        <h2>Service reminder</h2>
-        <p>No service reminder set.</p>
-      </section>
-    )
+  // Assign a colour depending on the service status
+  const statusColours = {
+    "Upcoming": "upcoming",
+    "Due soon": "due-soon",
+    "Due now": "due-now",
+    "Overdue": "overdue",
+    "Not set": "not-set",
   }
 
   return (
-    <section>
-      <h2>Service reminder</h2>
+    <div className="summary-card">
+      <h3>Service status</h3>
 
-      <p>
-        Next service:{" "}
-        {reminder.next_service_km.toLocaleString("en-IE")} km
-      </p>
+      {error && <p role="alert">{error}</p>}
 
-      <p>
-        Status: <strong>{reminder.status}</strong>
-      </p>
+      {!reminder && !error && <p>Loading...</p>}
 
-      {/* Display overdue mileage as a positive number */}
-      {reminder.remaining_km < 0 ? (
-        <p>
-          Overdue by:{" "}
-          {Math.abs(reminder.remaining_km).toLocaleString("en-IE")} km
-        </p>
-      ) : (
-        <p>
-          Remaining:{" "}
-          {reminder.remaining_km.toLocaleString("en-IE")} km
-        </p>
+      {reminder && (
+        <>
+          <div className={`summary-value ${statusColours[reminder.status]}`}>
+            {reminder.status}
+          </div>
+
+          {reminder.next_service_km !== null ? (
+            <>
+              <p>
+                Next service at{" "}
+                {reminder.next_service_km.toLocaleString("en-IE")} km
+              </p>
+
+              {/* Display overdue mileage as a positive number */}
+              {reminder.remaining_km < 0 ? (
+                <p>
+                  {Math.abs(reminder.remaining_km).toLocaleString("en-IE")} km overdue
+                </p>
+              ) : (
+                <p>
+                  {reminder.remaining_km.toLocaleString("en-IE")} km remaining
+                </p>
+              )}
+            </>
+          ) : (
+            <p>Edit vehicle to set a reminder</p>
+          )}
+        </>
       )}
-    </section>
+    </div>
   )
 }

@@ -19,7 +19,9 @@ async function getData(path, signal) {
   return response.json()
 }
 
-function VehicleHistory({ vehicleId }) {
+function VehicleHistory({ vehicle }) {
+  const vehicleId = vehicle.id
+
   const [history, setHistory] = useState(null)
   const [error, setError] = useState("")
   const [editingRecord, setEditingRecord] = useState(null)
@@ -55,12 +57,12 @@ function VehicleHistory({ vehicleId }) {
 
     loadHistory()
 
-    // Cancel previous requests when switching vehicles or refreshing records
+    // Cancel previous requests when switching vehicles
     return () => controller.abort()
   }, [vehicleId, historyVersion])
 
   function refreshHistory() {
-    // Reset the form and reload the latest records from the backend
+    // Reset the form and reload the latest maintenance records
     setEditingRecord(null)
     setDeleteError("")
     setHistory(null)
@@ -104,6 +106,7 @@ function VehicleHistory({ vehicleId }) {
     return (
       <section>
         <p role="alert">{error}</p>
+
         <button
           type="button"
           onClick={() => {
@@ -120,75 +123,112 @@ function VehicleHistory({ vehicleId }) {
   if (!history) return <p>Loading service history...</p>
 
   return (
-    <section>
-      <fieldset disabled={deleting} style={{ border: 0 }}>
-        <MaintenanceForm
-          key={editingRecord?.id ?? "add"}
-          vehicleId={vehicleId}
-          record={editingRecord}
-          onSave={refreshHistory}
-          onCancel={() => setEditingRecord(null)}
+    <>
+      {/* Display the selected vehicle information together */}
+      <div className="dashboard">
+
+        <div className="summary-card">
+          <h3>Current mileage</h3>
+
+          <div className="summary-value">
+            {vehicle.mileage_km.toLocaleString("en-IE")} km
+          </div>
+
+          <p>{vehicle.make} {vehicle.model}</p>
+          <p>{vehicle.registration}</p>
+        </div>
+
+        {/* Refresh the reminder when either mileage value changes */}
+        <ServiceReminder
+          key={`${vehicle.id}-${vehicle.mileage_km}-${vehicle.next_service_km}`}
+          vehicleId={vehicle.id}
         />
-      </fieldset>
 
-      <h2>Service history</h2>
+        <div className="summary-card">
+          <h3>Total spent</h3>
 
-      {/* Convert the stored costs from cents to euros */}
-      <p>
-        Total spent on maintenance and repairs:{" "}
-        <strong>{euro.format(history.totalCents / 100)}</strong>
-      </p>
+          <div className="summary-value spending">
+            {euro.format(history.totalCents / 100)}
+          </div>
 
-      {deleteError && <p role="alert">{deleteError}</p>}
+          <p>Maintenance and repairs</p>
+          <p>
+            {history.records.length} maintenance{" "}
+            {history.records.length === 1 ? "record" : "records"}
+          </p>
+        </div>
 
-      {history.records.length === 0 ? (
-        <p>No maintenance records yet.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Service date</th>
-              <th scope="col">Work carried out</th>
-              <th scope="col">Mileage at service</th>
-              <th scope="col">Cost</th>
-              <th scope="col">Actions</th>
-            </tr>
-          </thead>
+      </div>
 
-          <tbody>
-            {history.records.map((record) => (
-              <tr key={record.id}>
-                <td>{record.service_date}</td>
-                <td>{record.description}</td>
-                <td>{record.mileage_km.toLocaleString("en-IE")} km</td>
-                <td>{euro.format(record.cost_cents / 100)}</td>
+      <section>
+        <fieldset disabled={deleting}>
+          <MaintenanceForm
+            key={editingRecord?.id ?? "add"}
+            vehicleId={vehicleId}
+            record={editingRecord}
+            onSave={refreshHistory}
+            onCancel={() => setEditingRecord(null)}
+          />
+        </fieldset>
 
-                <td>
-                  <button
-                    type="button"
-                    disabled={deleting || Boolean(editingRecord)}
-                    onClick={() => {
-                      setEditingRecord(record)
-                      setDeleteError("")
-                    }}
-                  >
-                    Edit
-                  </button>
+        <h2>Service history</h2>
 
-                  <button
-                    type="button"
-                    disabled={deleting || Boolean(editingRecord)}
-                    onClick={() => handleDeleteRecord(record)}
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </section>
+        {deleteError && <p role="alert">{deleteError}</p>}
+
+        {history.records.length === 0 ? (
+          <p>No maintenance records yet.</p>
+        ) : (
+          <div className="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Service date</th>
+                  <th scope="col">Work carried out</th>
+                  <th scope="col">Mileage at service</th>
+                  <th scope="col">Cost</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {history.records.map((record) => (
+                  <tr key={record.id}>
+                    <td>{record.service_date}</td>
+                    <td>{record.description}</td>
+                    <td>
+                      {record.mileage_km.toLocaleString("en-IE")} km
+                    </td>
+                    <td>{euro.format(record.cost_cents / 100)}</td>
+
+                    <td>
+                      <button
+                        type="button"
+                        disabled={deleting || Boolean(editingRecord)}
+                        onClick={() => {
+                          setEditingRecord(record)
+                          setDeleteError("")
+                        }}
+                      >
+                        Edit
+                      </button>
+
+                      <button
+                        type="button"
+                        className="delete-button"
+                        disabled={deleting || Boolean(editingRecord)}
+                        onClick={() => handleDeleteRecord(record)}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
   )
 }
 
@@ -245,7 +285,7 @@ export default function App() {
   }
 
   async function handleDelete() {
-    // Ask for confirmation before deleting the vehicle and its service history
+    // Confirm deletion of the vehicle and its maintenance records
     const confirmed = window.confirm(
       `Are you sure you want to delete ${selectedVehicle.registration}? ` +
       "This will also delete all its maintenance records."
@@ -259,7 +299,6 @@ export default function App() {
     setDeleteError("")
 
     try {
-      // Send the selected vehicle ID to the backend
       const response = await fetch(
         `/api/vehicles/${selectedVehicle.id}`,
         { method: "DELETE" }
@@ -275,7 +314,7 @@ export default function App() {
         current.filter((vehicle) => vehicle.id !== selectedVehicle.id)
       )
 
-      // Clear the selection and remove the displayed service history
+      // Clear the selected vehicle and its dashboard
       setSelectedId((current) =>
         current === String(selectedVehicle.id) ? "" : current
       )
@@ -295,7 +334,7 @@ export default function App() {
 
       {!loading && !error && (
         <VehicleForm
-          key={editing ? selectedId : "add"}
+          key={editing ? `edit-vehicle-${selectedId}` : "add-vehicle"}
           vehicle={editing ? selectedVehicle : null}
           onSave={handleSave}
           onCancel={() => setEditing(false)}
@@ -307,38 +346,31 @@ export default function App() {
       )}
 
       {vehicles.length > 0 && (
-        <>
-          <label htmlFor="vehicle">Select a vehicle </label>
+        <div className="vehicle-controls">
+          <div className="vehicle-selector">
+            <label htmlFor="vehicle">Select a vehicle</label>
 
-          <select
-            id="vehicle"
-            value={selectedId}
-            disabled={editing || deleting}
-            onChange={(event) => {
-              setSelectedId(event.target.value)
-              setDeleteError("")
-            }}
-          >
-            <option value="">Choose a vehicle</option>
+            <select
+              id="vehicle"
+              value={selectedId}
+              disabled={editing || deleting}
+              onChange={(event) => {
+                setSelectedId(event.target.value)
+                setDeleteError("")
+              }}
+            >
+              <option value="">Choose a vehicle</option>
 
-            {vehicles.map((vehicle) => (
-              <option key={vehicle.id} value={vehicle.id}>
-                {vehicle.registration} — {vehicle.make} {vehicle.model}
-              </option>
-            ))}
-          </select>
-        </>
-      )}
+              {vehicles.map((vehicle) => (
+                <option key={vehicle.id} value={vehicle.id}>
+                  {vehicle.registration} — {vehicle.make} {vehicle.model}
+                </option>
+              ))}
+            </select>
+          </div>
 
-      {selectedVehicle && (
-        <>
-          <p>
-            Recorded mileage:{" "}
-            {selectedVehicle.mileage_km.toLocaleString("en-IE")} km
-          </p>
-
-          {!editing && (
-            <>
+          {selectedVehicle && !editing && (
+            <div className="vehicle-actions">
               <button
                 type="button"
                 onClick={() => setEditing(true)}
@@ -349,27 +381,24 @@ export default function App() {
 
               <button
                 type="button"
+                className="delete-button"
                 onClick={handleDelete}
                 disabled={deleting}
               >
                 {deleting ? "Deleting..." : "Delete vehicle"}
               </button>
-            </>
+            </div>
           )}
+        </div>
+      )}
 
-          {deleteError && <p role="alert">{deleteError}</p>}
+      {deleteError && <p role="alert">{deleteError}</p>}
 
-          {/* Refresh the reminder when either mileage value changes */}
-          <ServiceReminder
-            key={`${selectedVehicle.id}-${selectedVehicle.mileage_km}-${selectedVehicle.next_service_km}`}
-            vehicleId={selectedVehicle.id}
-          />
-
-          <VehicleHistory
-            key={selectedVehicle.id}
-            vehicleId={selectedVehicle.id}
-          />
-        </>
+      {selectedVehicle && (
+        <VehicleHistory
+          key={`vehicle-history-${selectedVehicle.id}`}
+          vehicle={selectedVehicle}
+        />
       )}
     </main>
   )
