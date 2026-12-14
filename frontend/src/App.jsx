@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import VehicleForm from "./VehicleForm"
 
 const euro = new Intl.NumberFormat("en-IE", {
   style: "currency",
@@ -26,23 +27,26 @@ function VehicleHistory({ vehicleId }) {
       const path = `/api/vehicles/${vehicleId}`
 
       try {
-        // Load the total and service records for the selected vehicle together
+        // Load the total and service records together
         const [spending, records] = await Promise.all([
           getData(`${path}/spending`, controller.signal),
           getData(`${path}/maintenance`, controller.signal),
         ])
 
-        setHistory({ totalCents: spending.total_spent_cents, records })
+        setHistory({
+          totalCents: spending.total_spent_cents,
+          records,
+        })
       } catch {
         if (!controller.signal.aborted) {
-          setError("Could not load the service history. Try refreshing the page.")
+          setError("Could not load the service history.")
         }
       }
     }
 
     loadHistory()
 
-    // Cancel the requests if the user switches vehicles
+    // Cancel requests when switching vehicles
     return () => controller.abort()
   }, [vehicleId])
 
@@ -53,7 +57,7 @@ function VehicleHistory({ vehicleId }) {
     <section>
       <h2>Service history</h2>
 
-      {/* Costs are stored in cents and displayed in euros */}
+      {/* Convert the stored costs from cents to euros */}
       <p>
         Total spent on maintenance and repairs:{" "}
         <strong>{euro.format(history.totalCents / 100)}</strong>
@@ -71,6 +75,7 @@ function VehicleHistory({ vehicleId }) {
               <th scope="col">Cost</th>
             </tr>
           </thead>
+
           <tbody>
             {history.records.map((record) => (
               <tr key={record.id}>
@@ -90,8 +95,11 @@ function VehicleHistory({ vehicleId }) {
 export default function App() {
   const [vehicles, setVehicles] = useState([])
   const [selectedId, setSelectedId] = useState("")
+  const [editing, setEditing] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState("")
 
   useEffect(() => {
     const controller = new AbortController()
@@ -103,7 +111,7 @@ export default function App() {
         setLoading(false)
       } catch {
         if (!controller.signal.aborted) {
-          setError("Could not load vehicles. Check that the backend is running.")
+          setError("Could not load vehicles.")
           setLoading(false)
         }
       }
@@ -113,10 +121,70 @@ export default function App() {
     return () => controller.abort()
   }, [])
 
-  // Dropdown values are strings and the API returns numeric IDs
+  // Match the dropdown selection with the saved vehicle
   const selectedVehicle = vehicles.find(
     (vehicle) => String(vehicle.id) === selectedId
   )
+
+  function handleSave(savedVehicle) {
+    if (editing) {
+      // Replace the updated vehicle in the list
+      setVehicles((current) =>
+        current.map((vehicle) =>
+          vehicle.id === savedVehicle.id ? savedVehicle : vehicle
+        )
+      )
+    } else {
+      // Add the newly created vehicle to the list
+      setVehicles((current) => [...current, savedVehicle])
+    }
+
+    setSelectedId(String(savedVehicle.id))
+    setEditing(false)
+    setDeleteError("")
+  }
+
+  async function handleDelete() {
+    // Ask for confirmation before deleting the vehicle and its service history
+    const confirmed = window.confirm(
+      `Are you sure you want to delete ${selectedVehicle.registration}? ` +
+      "This will also delete all its maintenance records."
+    )
+
+    if (!confirmed) {
+      return
+    }
+
+    setDeleting(true)
+    setDeleteError("")
+
+    try {
+      // Send the selected vehicle ID to the backend
+      const response = await fetch(
+        `/api/vehicles/${selectedVehicle.id}`,
+        { method: "DELETE" }
+      )
+
+      if (!response.ok) {
+        setDeleteError("Could not delete the vehicle.")
+        return
+      }
+
+      // Remove the deleted vehicle from the dropdown
+      setVehicles((current) =>
+        current.filter((vehicle) => vehicle.id !== selectedVehicle.id)
+      )
+
+      // Clear the selection and remove the displayed service history
+      setSelectedId((current) =>
+        current === String(selectedVehicle.id) ? "" : current
+      )
+    } catch {
+      setDeleteError("Could not connect to the backend.")
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   return (
     <main>
@@ -125,6 +193,15 @@ export default function App() {
       {loading && <p>Loading vehicles...</p>}
       {error && <p role="alert">{error}</p>}
 
+      {!loading && !error && (
+        <VehicleForm
+          key={editing ? selectedId : "add"}
+          vehicle={editing ? selectedVehicle : null}
+          onSave={handleSave}
+          onCancel={() => setEditing(false)}
+        />
+      )}
+
       {!loading && !error && vehicles.length === 0 && (
         <p>No vehicles saved yet.</p>
       )}
@@ -132,12 +209,18 @@ export default function App() {
       {vehicles.length > 0 && (
         <>
           <label htmlFor="vehicle">Select a vehicle </label>
+
           <select
             id="vehicle"
             value={selectedId}
-            onChange={(event) => setSelectedId(event.target.value)}
+            disabled={editing || deleting}
+            onChange={(event) => {
+              setSelectedId(event.target.value)
+              setDeleteError("")
+            }}
           >
             <option value="">Choose a vehicle</option>
+
             {vehicles.map((vehicle) => (
               <option key={vehicle.id} value={vehicle.id}>
                 {vehicle.registration} — {vehicle.make} {vehicle.model}
@@ -149,8 +232,37 @@ export default function App() {
 
       {selectedVehicle && (
         <>
-          <p>Recorded mileage: {selectedVehicle.mileage_km.toLocaleString("en-IE")} km</p>
-          <VehicleHistory key={selectedVehicle.id} vehicleId={selectedVehicle.id} />
+          <p>
+            Recorded mileage:{" "}
+            {selectedVehicle.mileage_km.toLocaleString("en-IE")} km
+          </p>
+
+          {!editing && (
+            <>
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                disabled={deleting}
+              >
+                Edit vehicle
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDelete}
+                disabled={deleting}
+              >
+                {deleting ? "Deleting..." : "Delete vehicle"}
+              </button>
+            </>
+          )}
+
+          {deleteError && <p role="alert">{deleteError}</p>}
+
+          <VehicleHistory
+            key={selectedVehicle.id}
+            vehicleId={selectedVehicle.id}
+          />
         </>
       )}
     </main>
