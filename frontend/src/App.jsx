@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import VehicleForm from "./VehicleForm"
+import MaintenanceForm from "./MaintenanceForm"
 
+// Display costs using Irish currency formatting
 const euro = new Intl.NumberFormat("en-IE", {
   style: "currency",
   currency: "EUR",
@@ -19,6 +21,10 @@ async function getData(path, signal) {
 function VehicleHistory({ vehicleId }) {
   const [history, setHistory] = useState(null)
   const [error, setError] = useState("")
+  const [editingRecord, setEditingRecord] = useState(null)
+  const [historyVersion, setHistoryVersion] = useState(0)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState("")
 
   useEffect(() => {
     const controller = new AbortController()
@@ -27,7 +33,7 @@ function VehicleHistory({ vehicleId }) {
       const path = `/api/vehicles/${vehicleId}`
 
       try {
-        // Load the total and service records together
+        // Load the spending total and maintenance records together
         const [spending, records] = await Promise.all([
           getData(`${path}/spending`, controller.signal),
           getData(`${path}/maintenance`, controller.signal),
@@ -37,6 +43,8 @@ function VehicleHistory({ vehicleId }) {
           totalCents: spending.total_spent_cents,
           records,
         })
+
+        setError("")
       } catch {
         if (!controller.signal.aborted) {
           setError("Could not load the service history.")
@@ -46,15 +54,82 @@ function VehicleHistory({ vehicleId }) {
 
     loadHistory()
 
-    // Cancel requests when switching vehicles
+    // Cancel previous requests when switching vehicles or refreshing records
     return () => controller.abort()
-  }, [vehicleId])
+  }, [vehicleId, historyVersion])
 
-  if (error) return <p role="alert">{error}</p>
+  function refreshHistory() {
+    // Reset the form and reload the latest records from the backend
+    setEditingRecord(null)
+    setDeleteError("")
+    setHistory(null)
+    setHistoryVersion((current) => current + 1)
+  }
+
+  async function handleDeleteRecord(record) {
+    // Confirm which maintenance record is being deleted
+    const confirmed = window.confirm(
+      `Are you sure you want to delete ${record.description}?`
+    )
+
+    if (!confirmed) {
+      return
+    }
+
+    setDeleting(true)
+    setDeleteError("")
+
+    try {
+      // Send both IDs so the correct maintenance record is deleted
+      const response = await fetch(
+        `/api/vehicles/${vehicleId}/maintenance/${record.id}`,
+        { method: "DELETE" }
+      )
+
+      if (!response.ok) {
+        setDeleteError("Could not delete the maintenance record.")
+        return
+      }
+
+      refreshHistory()
+    } catch {
+      setDeleteError("Could not connect to the backend.")
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  if (error) {
+    return (
+      <section>
+        <p role="alert">{error}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setError("")
+            refreshHistory()
+          }}
+        >
+          Try again
+        </button>
+      </section>
+    )
+  }
+
   if (!history) return <p>Loading service history...</p>
 
   return (
     <section>
+      <fieldset disabled={deleting} style={{ border: 0 }}>
+        <MaintenanceForm
+          key={editingRecord?.id ?? "add"}
+          vehicleId={vehicleId}
+          record={editingRecord}
+          onSave={refreshHistory}
+          onCancel={() => setEditingRecord(null)}
+        />
+      </fieldset>
+
       <h2>Service history</h2>
 
       {/* Convert the stored costs from cents to euros */}
@@ -62,6 +137,8 @@ function VehicleHistory({ vehicleId }) {
         Total spent on maintenance and repairs:{" "}
         <strong>{euro.format(history.totalCents / 100)}</strong>
       </p>
+
+      {deleteError && <p role="alert">{deleteError}</p>}
 
       {history.records.length === 0 ? (
         <p>No maintenance records yet.</p>
@@ -73,6 +150,7 @@ function VehicleHistory({ vehicleId }) {
               <th scope="col">Work carried out</th>
               <th scope="col">Mileage at service</th>
               <th scope="col">Cost</th>
+              <th scope="col">Actions</th>
             </tr>
           </thead>
 
@@ -83,6 +161,27 @@ function VehicleHistory({ vehicleId }) {
                 <td>{record.description}</td>
                 <td>{record.mileage_km.toLocaleString("en-IE")} km</td>
                 <td>{euro.format(record.cost_cents / 100)}</td>
+
+                <td>
+                  <button
+                    type="button"
+                    disabled={deleting || Boolean(editingRecord)}
+                    onClick={() => {
+                      setEditingRecord(record)
+                      setDeleteError("")
+                    }}
+                  >
+                    Edit
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={deleting || Boolean(editingRecord)}
+                    onClick={() => handleDeleteRecord(record)}
+                  >
+                    Delete
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -259,6 +358,7 @@ export default function App() {
 
           {deleteError && <p role="alert">{deleteError}</p>}
 
+          {/* Load the maintenance form and history for the selected vehicle */}
           <VehicleHistory
             key={selectedVehicle.id}
             vehicleId={selectedVehicle.id}
