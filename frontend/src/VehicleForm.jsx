@@ -13,13 +13,17 @@ export default function VehicleForm({ vehicle, onSave, onCancel }) {
     const form = event.currentTarget
     const fields = new FormData(form)
 
-    // Convert the year and mileage to numbers before sending them
+    // Allow the next service mileage to be left empty
+    const nextService = fields.get("next_service_km")
+
+    // Convert the numeric fields before sending them to the backend
     const vehicleData = {
       registration: fields.get("registration").trim(),
       make: fields.get("make").trim(),
       model: fields.get("model").trim(),
       year: Number(fields.get("year")),
       mileage_km: Number(fields.get("mileage_km")),
+      next_service_km: nextService === "" ? null : Number(nextService),
     }
 
     setSaving(true)
@@ -130,6 +134,19 @@ export default function VehicleForm({ vehicle, onSave, onCancel }) {
               defaultValue={vehicle?.mileage_km ?? ""}
               min={0}
               required
+            />
+          </label>
+        </p>
+
+        <p>
+          <label>
+            Next service (km){" "}
+            <input
+              name="next_service_km"
+              type="number"
+              defaultValue={vehicle?.next_service_km ?? ""}
+              min={0}
+              placeholder="Optional"
             />
           </label>
         </p>
