@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import VehicleForm from "./VehicleForm"
 import MaintenanceForm from "./MaintenanceForm"
+import ServiceReminder from "./ServiceReminder"
 
 // Display costs using Irish currency formatting
 const euro = new Intl.NumberFormat("en-IE", {
@@ -358,7 +359,12 @@ export default function App() {
 
           {deleteError && <p role="alert">{deleteError}</p>}
 
-          {/* Load the maintenance form and history for the selected vehicle */}
+          {/* Refresh the reminder when either mileage value changes */}
+          <ServiceReminder
+            key={`${selectedVehicle.id}-${selectedVehicle.mileage_km}-${selectedVehicle.next_service_km}`}
+            vehicleId={selectedVehicle.id}
+          />
+
           <VehicleHistory
             key={selectedVehicle.id}
             vehicleId={selectedVehicle.id}

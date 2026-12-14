@@ -7,6 +7,9 @@ from typing import Annotated
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 
+from service_reminders import calculate_service_status
+
+
 DATABASE = Path(__file__).with_name("vehicles.db")
 
 Text = Annotated[
@@ -38,6 +41,9 @@ class VehicleInput(BaseModel):
     model: Text
     year: int = Field(ge=1886, le=date.today().year + 1)
     mileage_km: int = Field(ge=0)
+
+    # Allow vehicles to be added without setting a service reminder
+    next_service_km: int | None = Field(default=None, ge=0)
 
 
 class Vehicle(VehicleInput):
@@ -75,9 +81,20 @@ async def lifespan(app: FastAPI):
                 make TEXT NOT NULL,
                 model TEXT NOT NULL,
                 year INTEGER NOT NULL,
-                mileage_km INTEGER NOT NULL CHECK (mileage_km >= 0)
+                mileage_km INTEGER NOT NULL CHECK (mileage_km >= 0),
+                next_service_km INTEGER CHECK (next_service_km >= 0)
             )
         """)
+
+        # Check if the existing database already has the next service column
+        columns = db.execute("PRAGMA table_info(vehicles)").fetchall()
+
+        # Add the new column without deleting existing vehicle records
+        if "next_service_km" not in [column[1] for column in columns]:
+            db.execute("""
+                ALTER TABLE vehicles
+                ADD COLUMN next_service_km INTEGER CHECK (next_service_km >= 0)
+            """)
 
         # Deleting a vehicle also deletes its maintenance records
         db.execute("""
@@ -103,8 +120,10 @@ def add_vehicle(vehicle: VehicleInput) -> Vehicle:
 
     with closing(connect_db()) as db, db:
         cursor = db.execute("""
-            INSERT INTO vehicles (registration, make, model, year, mileage_km)
-            VALUES (:registration, :make, :model, :year, :mileage_km)
+            INSERT INTO vehicles
+                (registration, make, model, year, mileage_km, next_service_km)
+            VALUES
+                (:registration, :make, :model, :year, :mileage_km, :next_service_km)
             ON CONFLICT(registration) DO NOTHING
         """, values)
 
@@ -129,21 +148,38 @@ def update_vehicle(vehicle_id: int, vehicle: VehicleInput) -> Vehicle:
     values = vehicle.model_dump()
     values["id"] = vehicle_id
 
+    # Keep the existing reminder if the field is missing from the request
+    values["update_service"] = "next_service_km" in vehicle.model_fields_set
+
     try:
         with closing(connect_db()) as db, db:
+            db.row_factory = sqlite3.Row
+
             cursor = db.execute("""
                 UPDATE vehicles
                 SET registration = :registration,
                     make = :make,
                     model = :model,
                     year = :year,
-                    mileage_km = :mileage_km
+                    mileage_km = :mileage_km,
+                    next_service_km = CASE
+                        WHEN :update_service THEN :next_service_km
+                        ELSE next_service_km
+                    END
                 WHERE id = :id
             """, values)
 
             # Check if the vehicle ID matched a saved vehicle
             if cursor.rowcount == 0:
                 raise HTTPException(404, "Vehicle not found")
+
+            # Get the updated vehicle details from the database
+            row = db.execute(
+                "SELECT * FROM vehicles WHERE id = ?",
+                (vehicle_id,),
+            ).fetchone()
+
+            return Vehicle(**dict(row))
 
     except sqlite3.IntegrityError as error:
         # Another vehicle already has this registration
@@ -152,8 +188,6 @@ def update_vehicle(vehicle_id: int, vehicle: VehicleInput) -> Vehicle:
                 409, "A vehicle with this registration already exists"
             ) from error
         raise
-
-    return Vehicle(**values)
 
 
 @app.delete("/api/vehicles/{vehicle_id}")
@@ -210,7 +244,7 @@ def list_maintenance(vehicle_id: int) -> list[MaintenanceRecord]:
         if vehicle is None:
             raise HTTPException(404, "Vehicle not found")
 
-        # Show the latest service first and use the higher ID for services on the same day
+        # Show the latest service first
         rows = db.execute("""
             SELECT id, vehicle_id, service_date, description, mileage_km, cost_cents
             FROM maintenance_records
@@ -265,12 +299,13 @@ def delete_maintenance(vehicle_id: int, record_id: int) -> dict[str, str]:
 
     return {"message": "Maintenance record deleted"}
 
+
 @app.get("/api/vehicles/{vehicle_id}/spending")
 def get_vehicle_spending(vehicle_id: int) -> dict[str, int]:
     with closing(connect_db()) as db:
         db.row_factory = sqlite3.Row
 
-        # Include vehicles with no maintenance records and return zero for their total
+        # Return zero if the vehicle has no maintenance records
         row = db.execute("""
             SELECT vehicles.id AS vehicle_id,
                    COALESCE(SUM(maintenance_records.cost_cents), 0) AS total_spent_cents
@@ -284,3 +319,33 @@ def get_vehicle_spending(vehicle_id: int) -> dict[str, int]:
             raise HTTPException(404, "Vehicle not found")
 
         return dict(row)
+
+
+@app.get("/api/vehicles/{vehicle_id}/service-reminder")
+def get_service_reminder(vehicle_id: int):
+    with closing(connect_db()) as db:
+        db.row_factory = sqlite3.Row
+
+        # Get the current mileage and next service mileage
+        vehicle = db.execute("""
+            SELECT mileage_km, next_service_km
+            FROM vehicles
+            WHERE id = ?
+        """, (vehicle_id,)).fetchone()
+
+        if vehicle is None:
+            raise HTTPException(404, "Vehicle not found")
+
+        # Existing vehicles might not have a service reminder set
+        if vehicle["next_service_km"] is None:
+            return {
+                "next_service_km": None,
+                "remaining_km": None,
+                "status": "Not set"
+            }
+
+        # Use the service reminder library to calculate the remaining mileage
+        return calculate_service_status(
+            vehicle["mileage_km"],
+            vehicle["next_service_km"]
+        )
