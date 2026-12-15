@@ -1,0 +1,78 @@
+name: Continuous Integration
+
+on:
+  push:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # Download the repository onto the GitHub runner
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      # Set up Python for the backend and automated tests
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+
+      # Set up Node.js for the React frontend
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      # Run the unit and API integration tests
+      - name: Run backend tests
+        run: python -m pytest backend/tests -v
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      # Check that the React application builds successfully
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      # Install Chromium and its required system dependencies
+      - name: Install Playwright
+        run: python -m playwright install --with-deps chromium
+
+      # Start the backend and frontend for functional testing
+      - name: Start application
+        run: |
+          python -m uvicorn main:app --app-dir backend --port 8000 > backend.log 2>&1 &
+          npm --prefix frontend run dev -- --host localhost --port 5173 --strictPort > frontend.log 2>&1 &
+
+      # Wait until both servers are ready
+      - name: Check application is running
+        run: |
+          curl --retry 20 --retry-delay 2 --retry-all-errors --fail http://127.0.0.1:8000/api/vehicles
+          curl --retry 20 --retry-delay 2 --retry-all-errors --fail http://localhost:5173
+
+      # Run the frontend tests using Chromium
+      - name: Run Playwright tests
+        run: python -m pytest frontend/tests -v
+
+      # Display server logs if something fails
+      - name: Display application logs
+        if: failure()
+        run: |
+          cat backend.log || true
+          cat frontend.log || true
