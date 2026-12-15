@@ -3,3 +3,4 @@ __pycache__/
 backend/vehicles.db
 .env
 node_modules/
+.pytest_cache/
