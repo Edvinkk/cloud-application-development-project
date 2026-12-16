@@ -11,7 +11,6 @@ provider "aws" {
   region = var.aws_region
 }
 
-# Get the default AWS network
 data "aws_vpc" "default" {
   default = true
 }
@@ -32,13 +31,12 @@ data "aws_ami" "ubuntu" {
   }
 }
 
-# Configure network access for the application
 resource "aws_security_group" "server_sg" {
   name        = "vehicle-tracker-sg"
   description = "Allow web traffic to the vehicle tracker"
   vpc_id      = data.aws_vpc.default.id
 
-  # Allow users to access the website
+  # Allow public access through Nginx
   ingress {
     description = "HTTP traffic"
     from_port   = 80
@@ -60,15 +58,16 @@ resource "aws_security_group" "server_sg" {
   }
 }
 
-# Create the EC2 server
 resource "aws_instance" "server" {
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
   associate_public_ip_address = true
   vpc_security_group_ids      = [aws_security_group.server_sg.id]
 
-  # Use the existing AWS Academy instance profile
   iam_instance_profile = "LabInstanceProfile"
+
+  # Run the server configuration script on first launch
+  user_data = file("${path.module}/user_data.sh")
 
   metadata_options {
     http_tokens = "required"
@@ -78,6 +77,11 @@ resource "aws_instance" "server" {
     volume_size = 12
     volume_type = "gp3"
     encrypted   = true
+  }
+
+  # Prevent new Ubuntu image releases from replacing the existing server
+  lifecycle {
+    ignore_changes = [ami]
   }
 
   tags = {

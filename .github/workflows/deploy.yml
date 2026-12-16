@@ -1,26 +1,35 @@
 name: AWS Deployment
 
 on:
-  push:
-  workflow_dispatch:
+  workflow_call:
+    secrets:
+      AWS_ACCESS_KEY_ID:
+        required: true
+      AWS_SECRET_ACCESS_KEY:
+        required: true
+      AWS_SESSION_TOKEN:
+        required: true
 
 permissions:
   contents: read
 
+# Prevent overlapping deployments on the same branch
+concurrency:
+  group: vehicle-tracker-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
-    defaults:
-      run:
-        working-directory: terraform
+    timeout-minutes: 25
 
     steps:
-      # Download the repository
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
-      # Configure AWS Academy credentials using GitHub secrets
+      # Configure AWS Academy credentials
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v5
         with:
@@ -29,24 +38,53 @@ jobs:
           aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
           aws-region: us-east-1
 
-      # Verify the connection to AWS
       - name: Verify AWS connection
         run: aws sts get-caller-identity --query Account --output text > /dev/null
 
-      # Install Terraform on the GitHub runner
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.11.4
+          terraform_wrapper: false
 
-      # Initialise Terraform and connect to the S3 state bucket
+      # Check the deployment scripts for syntax errors
+      - name: Validate deployment scripts
+        run: |
+          bash -n terraform/user_data.sh
+          bash -n terraform/deploy.sh
+          bash -n terraform/install.sh
+
+      # Connect Terraform to the remote S3 state
       - name: Terraform Init
-        run: terraform init -input=false
+        run: terraform -chdir=terraform init -input=false
 
-      # Check that the Terraform configuration is valid
       - name: Terraform Validate
-        run: terraform validate
+        run: terraform -chdir=terraform validate
 
-      # Preview the infrastructure changes
+      # Save the infrastructure plan for deployment
       - name: Terraform Plan
-        run: terraform plan -input=false -no-color
+        run: |
+          terraform -chdir=terraform plan -input=false -lock-timeout=3m -no-color -out=release.tfplan
+
+      # Prevent automatic removal or replacement of existing resources
+      - name: Check infrastructure changes
+        run: |
+          terraform -chdir=terraform show -json release.tfplan | jq -e 'all(.resource_changes[]?; (.change.actions | index("delete")) == null)'
+
+      # Download the application that passed the CI tests
+      - name: Download application build
+        if: github.ref == 'refs/heads/main'
+        uses: actions/download-artifact@v4
+        with:
+          name: vehicle-tracker
+
+      # Create or update AWS infrastructure on the main branch
+      - name: Terraform Apply
+        if: github.ref == 'refs/heads/main'
+        run: |
+          terraform -chdir=terraform apply -input=false -lock-timeout=3m -no-color release.tfplan
+
+      # Deploy the application and run smoke tests
+      - name: Deploy application to EC2
+        if: github.ref == 'refs/heads/main'
+        run: bash terraform/deploy.sh

@@ -16,17 +16,17 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      # Download the repository onto the GitHub runner
+      # Download the repository
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
-      # Set up Python for the backend and automated tests
       - name: Setup Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.10"
 
-      # Set up Node.js for the React frontend
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
@@ -37,7 +37,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      # Run the unit and API integration tests
+      # Run the unit and integration tests
       - name: Run backend tests
         run: python -m pytest backend/tests -v
 
@@ -45,34 +45,61 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      # Check that the React application builds successfully
+      # Generate the production frontend files
       - name: Build frontend
         working-directory: frontend
         run: npm run build
 
-      # Install Chromium and its required system dependencies
       - name: Install Playwright
         run: python -m playwright install --with-deps chromium
 
-      # Start the backend and frontend for functional testing
+      # Start both servers for functional testing
       - name: Start application
         run: |
           python -m uvicorn main:app --app-dir backend --port 8000 > backend.log 2>&1 &
           npm --prefix frontend run dev -- --host localhost --port 5173 --strictPort > frontend.log 2>&1 &
 
-      # Wait until both servers are ready
+      # Wait until both servers are responding
       - name: Check application is running
         run: |
-          curl --retry 20 --retry-delay 2 --retry-all-errors --fail http://127.0.0.1:8000/api/vehicles
-          curl --retry 20 --retry-delay 2 --retry-all-errors --fail http://localhost:5173
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:8000/api/vehicles > /dev/null
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://localhost:5173/api/vehicles > /dev/null
 
-      # Run the frontend tests using Chromium
       - name: Run Playwright tests
         run: python -m pytest frontend/tests -v
 
-      # Display server logs if something fails
+      # Display the server logs if a test fails
       - name: Display application logs
         if: failure()
         run: |
           cat backend.log || true
           cat frontend.log || true
+
+      # Package the tested application for deployment
+      - name: Package application
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          tar -czf release.tar.gz \
+            backend/main.py \
+            backend/service_reminders.py \
+            requirements.txt \
+            frontend/dist
+
+      # Make the application available to the deployment workflow
+      - name: Upload application build
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vehicle-tracker
+          path: release.tar.gz
+          retention-days: 1
+
+  # Run the deployment workflow after all tests pass
+  infrastructure:
+    needs: build-and-test
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/deploy.yml
+    secrets:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_SESSION_TOKEN: ${{ secrets.AWS_SESSION_TOKEN }}
