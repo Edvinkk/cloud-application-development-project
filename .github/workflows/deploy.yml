@@ -11,6 +11,10 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
 
+    defaults:
+      run:
+        working-directory: terraform
+
     steps:
       # Download the repository
       - name: Checkout repository
@@ -28,3 +32,21 @@ jobs:
       # Verify the connection to AWS
       - name: Verify AWS connection
         run: aws sts get-caller-identity --query Account --output text > /dev/null
+
+      # Install Terraform on the GitHub runner
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+
+      # Initialise Terraform and connect to the S3 state bucket
+      - name: Terraform Init
+        run: terraform init -input=false
+
+      # Check that the Terraform configuration is valid
+      - name: Terraform Validate
+        run: terraform validate
+
+      # Preview the infrastructure changes
+      - name: Terraform Plan
+        run: terraform plan -input=false -no-color

@@ -4,3 +4,10 @@ backend/vehicles.db
 .env
 node_modules/
 .pytest_cache/
+
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
